@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TAMIL 2.0 — Personal Assistant</title>
+  <meta name="description" content="Your personal AI assistant with chat, voice (STT/TTS), notes, and tasks. English + Tamil." />
+  <link rel="manifest" href="manifest.json" />
+  <style>
+    :root{
+      --bg:#0b1220; --panel:#0f172a; --muted:#94a3b8; --text:#e2e8f0; --accent:#22d3ee; --accent-2:#a78bfa; --ok:#22c55e; --warn:#f59e0b; --danger:#ef4444;
+      --radius:18px;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:linear-gradient(135deg,#0b1220 0%,#0b1220 40%,#121a2d 100%);color:var(--text);font-family:Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, "Noto Sans", sans-serif;}
+    header{position:sticky;top:0;z-index:5;backdrop-filter:blur(8px);background:rgba(11,18,32,.6);border-bottom:1px solid rgba(255,255,255,.06)}
+    .wrap{max-width:1100px;margin:0 auto;padding:16px}
+    .row{display:flex;gap:12px;align-items:center;}
+    .brand{font-size:20px;font-weight:700;letter-spacing:.3px}
+    .badge{padding:6px 10px;border-radius:999px;background:rgba(34,211,238,.15);color:#67e8f9;font-size:12px;font-weight:600;border:1px solid rgba(103,232,249,.3)}
+    .container{display:grid;grid-template-columns:320px 1fr;gap:16px;max-width:1100px;margin:18px auto;padding:0 16px}
+    @media(max-width:900px){.container{grid-template-columns:1fr}}
+
+    .panel{background:var(--panel);border:1px solid rgba(255,255,255,.06);border-radius:var(--radius);padding:14px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+    .panel h3{margin:6px 0 10px;font-size:15px;letter-spacing:.2px;color:#cbd5e1}
+
+    /* Chat area */
+    .chat{display:flex;flex-direction:column;gap:10px;height:70vh;min-height:520px}
+    .messages{flex:1;overflow:auto;padding:8px;background:radial-gradient(1200px 500px at 100% -50%, rgba(167,139,250,.06), transparent), radial-gradient(800px 300px at -20% 100%, rgba(34,211,238,.05), transparent);border-radius:12px;border:1px dashed rgba(255,255,255,.08)}
+    .msg{display:flex;gap:10px;margin:8px 0}
+    .msg .avatar{flex:0 0 34px;height:34px;border-radius:10px;display:grid;place-items:center;font-weight:700}
+    .msg.user .avatar{background:rgba(34,211,238,.2);border:1px solid rgba(34,211,238,.5)}
+    .msg.ai .avatar{background:rgba(167,139,250,.2);border:1px solid rgba(167,139,250,.5)}
+    .bubble{padding:10px 12px;border-radius:14px;border:1px solid rgba(255,255,255,.08);max-width:78%}
+    .msg.user .bubble{background:rgba(34,211,238,.08)}
+    .msg.ai .bubble{background:rgba(167,139,250,.08)}
+
+    .inputbar{display:flex;gap:8px;align-items:center;margin-top:10px}
+    input, select, textarea, button{background:#0b1328;color:var(--text);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:10px 12px;font-size:14px}
+    input:focus, textarea:focus, select:focus{outline:2px solid rgba(34,211,238,.35);border-color:transparent}
+    button{cursor:pointer;border-radius:12px}
+    .btn{background:linear-gradient(135deg, rgba(34,211,238,.15), rgba(167,139,250,.15));border:1px solid rgba(255,255,255,.12)}
+    .btn:hover{filter:brightness(1.05)}
+    .btn.ghost{background:transparent}
+    .pill{padding:8px 10px;border-radius:999px;font-size:12px}
+
+    .kv{display:grid;grid-template-columns:110px 1fr;gap:8px;align-items:center;margin:6px 0}
+    .kv label{font-size:12px;color:var(--muted)}
+
+    .tools{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .tools button{font-size:12px}
+    .section{margin-top:10px;padding-top:8px;border-top:1px dashed rgba(255,255,255,.08)}
+
+    .list{display:flex;gap:8px;align-items:center;margin:6px 0}
+    .list input{flex:1}
+    .todo-item{display:flex;align-items:center;gap:8px;margin:6px 0;padding:8px;border:1px dashed rgba(255,255,255,.08);border-radius:10px}
+
+    footer{margin:16px auto 36px;color:#94a3b8;text-align:center}
+    footer a{color:#7dd3fc}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap row" style="justify-content:space-between">
+      <div class="row">
+        <div class="brand">🤖 TAMIL 2.0 — Personal Assistant</div>
+        <div class="badge">English · தமிழ் · Voice</div>
+      </div>
+      <div class="row" style="gap:8px">
+        <button id="btnExportMemory" class="btn pill" title="Export memory as JSON">Export Memory</button>
+        <button id="btnImportMemory" class="btn pill" title="Import memory JSON">Import</button>
+        <input id="fileImport" type="file" accept="application/json" style="display:none" />
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Left: Settings & Tools -->
+    <aside class="panel" id="settings">
+      <h3>⚙️ Settings</h3>
+      <div class="kv">
+        <label>Provider</label>
+        <select id="provider">
+          <option value="openai">OpenAI (API key)</option>
+          <option value="mock">Offline (rule-based)</option>
+        </select>
+      </div>
+      <div class="kv">
+        <label>OpenAI API Key</label>
+        <input id="apiKey" type="password" placeholder="sk-..." />
+      </div>
+      <div class="kv">
+        <label>Model</label>
+        <select id="model">
+          <option value="gpt-4o-mini">gpt-4o-mini</option>
+          <option value="gpt-4o">gpt-4o</option>
+          <option value="gpt-4.1-mini">gpt-4.1-mini</option>
+        </select>
+      </div>
+      <div class="kv">
+        <label>Primary Language</label>
+        <select id="lang">
+          <option value="en">English</option>
+          <option value="ta">தமிழ் (Tamil)</option>
+        </select>
+      </div>
+      <div class="kv">
+        <label>Voice (TTS)</label>
+        <select id="voice"></select>
+      </div>
+      <div class="kv">
+        <label>Speech‑to‑Text</label>
+        <select id="sttLang">
+          <option value="en-IN">English (India)</option>
+          <option value="ta-IN">தமிழ் (India)</option>
+          <option value="en-US">English (US)</option>
+        </select>
+      </div>
+      <div class="kv">
+        <label>Memory</label>
+        <select id="memoryMode">
+          <option value="on">Remember (local)</option>
+          <option value="off">No memory</option>
+        </select>
+      </div>
+
+      <div class="section">
+        <h3>🧠 Long‑term Memory</h3>
+        <div class="list"><input id="memoryInput" placeholder="e.g., I like Tamil UI" /><button id="btnRemember" class="btn">Remember</button></div>
+        <div id="memoryList" style="font-size:12px;color:var(--muted)"></div>
+      </div>
+
+      <div class="section">
+        <h3>📝 Notes</h3>
+        <textarea id="notes" rows="6" placeholder="Quick notes… Stored locally."></textarea>
+      </div>
+
+      <div class="section">
+        <h3>✅ Tasks</h3>
+        <div class="list"><input id="todoInput" placeholder="New task" /><button id="addTodo" class="btn">Add</button></div>
+        <div id="todos"></div>
+      </div>
+
+      <div class="section">
+        <h3>⚡ Quick Actions</h3>
+        <div class="tools">
+          <button class="btn" data-action="translate-ta">EN → TA</button>
+          <button class="btn" data-action="translate-en">TA → EN</button>
+          <button class="btn" data-action="summarize">Summarize</button>
+          <button class="btn" data-action="explain">Explain Simply</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right: Chat -->
+    <section class="panel">
+      <h3>💬 Chat</h3>
+      <div class="chat">
+        <div id="messages" class="messages"></div>
+        <div class="inputbar">
+          <textarea id="input" rows="2" placeholder="Type a message… (or use 🎙️ to speak)"></textarea>
+          <button id="mic" class="btn" title="Speak">🎙️</button>
+          <button id="speak" class="btn" title="Read last reply">🔊</button>
+          <button id="send" class="btn" title="Send">Send ➤</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div>© <span id="year"></span> TAMIL 2.0 — Created by <strong>TAMIL SELVAN M.D.</strong></div>
+    <div style="margin-top:6px;font-size:12px">Data is stored locally in your browser. Connect your own API key for cloud AI.</div>
+  </footer>
+
+  <script>
+  const $ = (s)=>document.querySelector(s);
+  const messagesEl = $('#messages');
+  const inputEl = $('#input');
+  const sendBtn = $('#send');
+  const micBtn = $('#mic');
+  const speakBtn = $('#speak');
+  const providerEl = $('#provider');
+  const apiKeyEl = $('#apiKey');
+  const modelEl = $('#model');
+  const langEl = $('#lang');
+  const sttLangEl = $('#sttLang');
+  const voiceEl = $('#voice');
+  const memoryModeEl = $('#memoryMode');
+  const memoryInputEl = $('#memoryInput');
+  const memoryListEl = $('#memoryList');
+  const notesEl = $('#notes');
+  const todoInputEl = $('#todoInput');
+  const todosEl = $('#todos');
+  const addTodoBtn = $('#addTodo');
+  const exportBtn = $('#btnExportMemory');
+  const importBtn = $('#btnImportMemory');
+  const importFile = $('#fileImport');
+
+  const state = {
+    messages: [], // {role:'user'|'assistant'|'system', content:string}
+    memory: JSON.parse(localStorage.getItem('tamil20.memory')||'[]'),
+    notes: localStorage.getItem('tamil20.notes')||'',
+    todos: JSON.parse(localStorage.getItem('tamil20.todos')||'[]')
+  };
+
+  // UI helpers
+  function el(tag, attrs={}, children=[]) {
+    const n = document.createElement(tag);
+    Object.entries(attrs).forEach(([k,v])=>{
+      if(k==='class') n.className=v; else if(k==='html') n.innerHTML=v; else n.setAttribute(k,v);
+    });
+    children.forEach(c=> n.appendChild(typeof c==='string'?document.createTextNode(c):c));
+    return n;
+  }
+  function addMessage(role, content){
+    state.messages.push({role, content});
+    const row = el('div', {class:`msg ${role==='user'?'user':'ai'}`}, [
+      el('div', {class:'avatar'}, [document.createTextNode(role==='user'?'👤':'🤖')]),
+      el('div', {class:'bubble'}, [el('div', {html:mdToHtml(sanitize(content))})])
+    ]);
+    messagesEl.appendChild(row);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  // Very small Markdown converter (bold, code, links, line breaks)
+  function mdToHtml(s){
+    return s
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+      .replace(/\n/g,'<br/>')
+      .replace(/\[(.*?)\]\((.*?)\)/g, '<a href="$2" target="_blank" rel="noreferrer noopener">$1<\/a>');
+  }
+  function sanitize(s){ return String(s).replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+  // Memory UI
+  function renderMemory(){
+    localStorage.setItem('tamil20.memory', JSON.stringify(state.memory));
+    memoryListEl.innerHTML = state.memory.length ? state.memory.map((m,i)=>`<div style="display:flex;justify-content:space-between;gap:8px;margin:4px 0"><span>${i+1}. ${sanitize(m)}</span><button data-i="${i}" class="btn ghost pill" style="font-size:11px">Delete</button></div>`).join('') : '<em>No memory yet.</em>';
+    memoryListEl.querySelectorAll('button').forEach(b=>b.onclick=()=>{state.memory.splice(parseInt(b.dataset.i),1);renderMemory();});
+  }
+
+  // Notes
+  notesEl.value = state.notes; notesEl.oninput = ()=>{localStorage.setItem('tamil20.notes', notesEl.value)}
+
+  // Todos
+  function renderTodos(){
+    localStorage.setItem('tamil20.todos', JSON.stringify(state.todos));
+    todosEl.innerHTML = '';
+    state.todos.forEach((t,idx)=>{
+      const row = el('div', {class:'todo-item'}, [
+        el('input', {type:'checkbox', checked:t.done?true:false}),
+        el('div', {style:'flex:1'}, [document.createTextNode(t.text)]),
+        el('button', {class:'btn ghost pill'}, [document.createTextNode('Delete')])
+      ]);
+        row.querySelector('input').onchange = (e)=>{t.done=e.target.checked; renderTodos();};
+        row.querySelector('button').onclick = ()=>{state.todos.splice(idx,1); renderTodos();};
+        todosEl.appendChild(row);
+    });
+  }
+  addTodoBtn.onclick = ()=>{ const v=todoInputEl.value.trim(); if(!v) return; state.todos.push({text:v, done:false}); todoInputEl.value=''; renderTodos(); };
+
+  // Voices (TTS)
+  function loadVoices(){
+    const voices = speechSynthesis.getVoices();
+    voiceEl.innerHTML = voices.map((v,i)=>`<option value="${i}">${v.name} (${v.lang})</option>`).join('');
+    // pick a Tamil voice or English default
+    const preferred = Array.from(voices).findIndex(v=>v.lang.startsWith(langEl.value==='ta'?'ta':'en'));
+    if(preferred>=0) voiceEl.value = preferred;
+  }
+  if('speechSynthesis' in window){
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+  }
+
+  function speak(text){
+    if(!('speechSynthesis' in window)) return alert('SpeechSynthesis not supported in this browser.');
+    const u = new SpeechSynthesisUtterance(text);
+    const i = parseInt(voiceEl.value||'0');
+    const voices = speechSynthesis.getVoices();
+    if(voices[i]) u.voice = voices[i];
+    u.rate = 1; u.pitch = 1; u.volume = 1;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  }
+
+  // Simple transliteration (very basic; for demo)
+  function transliterateEnToTaLatin(str){
+    // Minimal mapping (not comprehensive). Encourages native Tamil keyboard for best results.
+    const map = {
+      'a':'அ','aa':'ஆ','i':'இ','ii':'ஈ','u':'உ','uu':'ஊ','e':'எ','ee':'ஏ','ai':'ஐ','o':'ஒ','oo':'ஓ','au':'ஔ',
+      'ka':'க','nga':'ங','cha':'ச','nja':'ஞ','ta':'ட','na':'ண','tha':'த','nha':'ந','pa':'ப','ma':'ம','ya':'ய','ra':'ர','la':'ல','va':'வ','zha':'ழ','lla':'ள','rra':'ற','nna':'ன'
+    };
+    // replace longest patterns first
+    const keys = Object.keys(map).sort((a,b)=>b.length-a.length);
+    let out = str.toLowerCase();
+    keys.forEach(k=>{ out = out.replaceAll(k, map[k]); });
+    return out;
+  }
+
+  // Quick actions handler
+  document.querySelectorAll('.tools .btn').forEach(b=>{
+    b.onclick = ()=>{
+      const action = b.dataset.action;
+      const text = inputEl.value.trim() || getLastUserMessage() || '';
+      if(!text) return;
+      if(action==='translate-ta') inputEl.value = transliterateEnToTaLatin(text);
+      else if(action==='translate-en') inputEl.value = '[Translate to English] ' + text;
+      else if(action==='summarize') inputEl.value = 'Summarize: ' + text;
+      else if(action==='explain') inputEl.value = 'Explain simply: ' + text;
+      inputEl.focus();
+    }
+  });
+
+  function getSystemPrompt(){
+    const lang = langEl.value==='ta' ? 'Tamil' : 'English';
+    const mem = memoryModeEl.value==='on' && state.memory.length ? ('\nUser facts to remember: ' + state.memory.map((m,i)=>`(${i+1}) ${m}`).join(' ')) : '';
+    return `You are TAMIL 2.0, a helpful, concise personal assistant that speaks ${lang}. Keep tone friendly, practical, and avoid purple prose. Use bullet lists when useful.${mem}`;
+  }
+
+  async function callOpenAI(messages){
+    const key = apiKeyEl.value.trim();
+    if(!key) throw new Error('Missing OpenAI API key');
+    const model = modelEl.value;
+    const body = {model, messages, temperature:0.5};
+    const res = await fetch('https://api.openai.com/v1/chat/completions',{
+      method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':`Bearer ${key}` }, body:JSON.stringify(body)
+    });
+    if(!res.ok){
+      const t = await res.text();
+      throw new Error('API error: '+t);
+    }
+    const data = await res.json();
+    return data.choices?.[0]?.message?.content?.trim() || '(No response)';
+  }
+
+  function callMock(messages){
+    const last = messages[messages.length-1]?.content?.toLowerCase()||'';
+    if(last.includes('weather')) return 'I cannot fetch live weather offline. Add your API key or tell me your city and I will keep a note.';
+    if(last.startsWith('summarize:')) return 'Summary: ' + (last.slice(10).trim().split(/\s+/).slice(0,40).join(' ')) + (last.split(/\s+/).length>40?' …':'');
+    if(last.startsWith('explain simply:')) return 'Simple explanation: ' + last.replace(/^explain simply:\s*/,'');
+    if(last.startsWith('[translate to english]')) return 'Translation (approx): ' + last.replace('[translate to english]','').trim();
+    return (langEl.value==='ta' ? 'வணக்கம்! இப்போது நான் ஆஃப்லைன் நிலையில் இருக்கிறேன். API key கொடுத்தால் முழு AI பதில் தருவேன்.'
+                                : 'Hello! I am in offline (mock) mode. Add your API key for full AI replies.');
+  }
+
+  async function send(){
+    const text = inputEl.value.trim(); if(!text) return; inputEl.value='';
+    addMessage('user', text);
+    const system = {role:'system', content:getSystemPrompt()};
+    const history = [system, ...state.messages.filter(m=>m.role!=='system').slice(-12)];
+    addMessage('assistant', 'Thinking…');
+    const placeholderIndex = state.messages.length-1;
+    try{
+      const content = providerEl.value==='openai' ? await callOpenAI(history) : callMock(history);
+      state.messages[placeholderIndex].content = content; // replace
+      messagesEl.lastChild.querySelector('.bubble').innerHTML = mdToHtml(sanitize(content));
+      // auto speak in chosen language
+      if(content && (langEl.value==='ta' || langEl.value==='en')) speak(content);
+    }catch(err){
+      const msg = 'Error: ' + (err?.message||err);
+      state.messages[placeholderIndex].content = msg;
+      messagesEl.lastChild.querySelector('.bubble').innerText = msg;
+    }
+  }
+
+  function getLastUserMessage(){
+    for(let i=state.messages.length-1;i>=0;i--){ if(state.messages[i].role==='user') return state.messages[i].content; }
+    return '';
+  }
+
+  // STT (Web Speech API)
+  let recognizer = null;
+  function startSTT(){
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if(!SR) return alert('SpeechRecognition not supported in this browser.');
+    if(recognizer){recognizer.abort(); recognizer=null}
+    recognizer = new SR();
+    recognizer.lang = sttLangEl.value;
+    recognizer.interimResults = true;
+    recognizer.continuous = false;
+    let final='';
+    recognizer.onresult = (e)=>{
+      let interim='';
+      for(let i=e.resultIndex; i<e.results.length; i++){
+        const r = e.results[i];
+        (r.isFinal? final: interim) += r[0].transcript;
+      }
+      inputEl.value = (final + ' ' + interim).trim();
+    }
+    recognizer.onerror = (e)=>{ console.warn('STT error',e); };
+    recognizer.onend = ()=>{ micBtn.textContent='🎙️'; };
+    recognizer.start();
+    micBtn.textContent='⏺️';
+  }
+
+  // Events
+  sendBtn.onclick = send;
+  inputEl.addEventListener('keydown', (e)=>{ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); send(); }});
+  micBtn.onclick = startSTT;
+  speakBtn.onclick = ()=>{
+    for(let i=state.messages.length-1;i>=0;i--){ if(state.messages[i].role==='assistant'){ speak(state.messages[i].content); break; } }
+  }
+
+  $('#btnRemember').onclick = ()=>{ const v=memoryInputEl.value.trim(); if(!v) return; state.memory.push(v); memoryInputEl.value=''; renderMemory(); };
+
+  exportBtn.onclick = ()=>{
+    const data = { memory: state.memory, notes: notesEl.value, todos: state.todos };
+    const blob = new Blob([JSON.stringify(data,null,2)], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'tamil20_memory.json'; a.click(); URL.revokeObjectURL(url);
+  };
+  importBtn.onclick = ()=> importFile.click();
+  importFile.onchange = (e)=>{
+    const file = e.target.files?.[0]; if(!file) return;
+    const reader = new FileReader(); reader.onload = ()=>{
+      try{
+        const json = JSON.parse(reader.result);
+        state.memory = json.memory||[]; notesEl.value = json.notes||''; state.todos = json.todos||[];
+        localStorage.setItem('tamil20.notes', notesEl.value);
+        renderMemory(); renderTodos();
+        alert('Imported!');
+      }catch(err){ alert('Invalid JSON'); }
+    }; reader.readAsText(file);
+  };
+
+  // init
+  renderMemory(); renderTodos();
+  $('#year').textContent = new Date().getFullYear();
+  addMessage('assistant', '👋 Welcome! I am TAMIL 2.0. Choose a provider, set language (English/Tamil), and start chatting. Use 🎙️ for speech and 🔊 to hear my replies.');
+
+  // Register Service Worker for PWA
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('service-worker.js')
+      .then(reg => console.log('✅ Service Worker registered:', reg.scope))
+      .catch(err => console.log('❌ Service Worker failed:', err));
+  }
+  </script>
+
+  <!--
+  =================== Optional: Make it a PWA ===================
+  Create these two files alongside index.html and serve over HTTPS:
+
+  1) manifest.json
+  {
+    "name": "TAMIL 2.0 — Personal Assistant",
+    "short_name": "TAMIL 2.0",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#0b1220",
+    "theme_color": "#0b1220",
+    "icons": [
+      {"src":"icon-192.png","sizes":"192x192","type":"image/png"},
+      {"src":"icon-512.png","sizes":"512x512","type":"image/png"}
+    ]
+  }
+
+  2) service-worker.js (very basic cache‑first)
+  const CACHE='tamil20-v1';
+  self.addEventListener('install', e=>{ e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['./','./index.html']))); });
+  self.addEventListener('fetch', e=>{ e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request))); });
+
+  Then link in <head>:
+    <link rel="manifest" href="./manifest.json" />
+    <script>navigator.serviceWorker?.register('./service-worker.js')</script>
+  ==============================================================
+  -->
+</body>
+</html>
