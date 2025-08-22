@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>YOLOv8 + DeepSORT — Web Camera Client</title>
+  <style>
+    :root{
+      --bg:#0b1220;--panel:#0f172a;--accent:#06b6d4;--text:#e6eef6;--muted:#9fb2c4;
+      --warn:#eab308;--error:#f87171;--ok:#34d399;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,Helvetica,Arial}
+    .wrap{max-width:1100px;margin:18px auto;padding:0 16px}
+    header{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
+    h1{font-size:18px;margin:0}
+    .panel{background:var(--panel);border-radius:14px;padding:12px;box-shadow:0 10px 24px rgba(2,6,23,.5)}
+    #videoWrap{position:relative;overflow:hidden;border-radius:12px;background:#000;}
+    video#cam{width:100%;height:auto;display:block;transform:scaleX(-1)} /* mirror for easier interaction */
+    canvas#overlay{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+    .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+    .controls label{font-size:13px;color:var(--muted)}
+    .controls input[type=range]{width:160px}
+    .row{display:flex;gap:10px;align-items:center}
+    button{border:none;background:var(--accent);color:#042;font-weight:700;padding:10px 12px;border-radius:10px;cursor:pointer}
+    button.secondary{background:#1f2937;color:var(--text);font-weight:600}
+    button.warning{background:var(--warn);color:#241a00}
+    .status{font-size:13px;color:var(--muted)}
+    .pill{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;background:#111827}
+    .dot{width:8px;height:8px;border-radius:50%}
+    .dot.ok{background:var(--ok)}
+    .dot.bad{background:var(--error)}
+    input[type=text]{background:#111827;color:var(--text);border:1px solid #1f2937;border-radius:8px;padding:8px 10px;min-width:240px}
+    footer{margin:14px 0;color:var(--muted);font-size:13px;display:flex;justify-content:space-between}
+    @media (max-width:780px){ header{flex-direction:column;align-items:flex-start} .controls{flex-direction:column;align-items:flex-start} }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>YOLOv8 + DeepSORT — Web Camera Client</h1>
+      <div class="pill"><span class="dot bad" id="connDot"></span><span id="connStatus">disconnected</span></div>
+    </header>
+
+    <section class="panel">
+      <div id="videoWrap">
+        <video id="cam" autoplay playsinline></video>
+        <canvas id="overlay"></canvas>
+      </div>
+
+      <div class="controls">
+        <div class="row">
+          <button id="startBtn">Start</button>
+          <button id="stopBtn" class="secondary" disabled>Stop</button>
+          <button id="resetBtn" class="warning" title="Clear overlay">Clear</button>
+        </div>
+        <div class="row">
+          <label>WebSocket URL</label>
+          <input id="wsUrl" type="text" value="ws://localhost:8000/ws" />
+        </div>
+        <div class="row">
+          <label>Send FPS: <span id="sendFpsLabel">5</span></label>
+          <input id="sendFps" type="range" min="1" max="20" value="5" />
+        </div>
+        <div class="row">
+          <label>Confidence: <span id="confLabel">0.45</span></label>
+          <input id="conf" type="range" min="0.1" max="0.95" step="0.05" value="0.45" />
+        </div>
+        <div class="row status">
+          <div>Frame size: <span id="wh">0×0</span></div>
+          <div style="width:1px;height:18px;background:#1f2937"></div>
+          <div>Server FPS: <span id="srvFps">—</span></div>
+          <div style="width:1px;height:18px;background:#1f2937"></div>
+          <div>Tracked: <span id="trkCount">0</span></div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <div>Front-end only. Requires a Python server running YOLOv8 + DeepSORT at the WebSocket URL above.</div>
+      <div>Created by TAMIL SELVAN MD • SMART AI</div>
+    </footer>
+  </div>
+
+  <script>
+    // Elements
+    const cam = document.getElementById('cam');
+    const overlay = document.getElementById('overlay');
+    const ctx = overlay.getContext('2d');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const wsUrl = document.getElementById('wsUrl');
+    const sendFps = document.getElementById('sendFps');
+    const sendFpsLabel = document.getElementById('sendFpsLabel');
+    const conf = document.getElementById('conf');
+    const confLabel = document.getElementById('confLabel');
+    const wh = document.getElementById('wh');
+    const srvFps = document.getElementById('srvFps');
+    const trkCount = document.getElementById('trkCount');
+    const connStatus = document.getElementById('connStatus');
+    const connDot = document.getElementById('connDot');
+
+    // State
+    let stream = null;
+    let ws = null;
+    let captureTimer = null;
+    let lastSrvMsgTs = 0;
+    let smoothedSrvFps = null;
+
+    function setConn(connected){
+      connStatus.textContent = connected ? 'connected' : 'disconnected';
+      connDot.classList.toggle('ok', connected); 
+      connDot.classList.toggle('bad', !connected);
+    }
+
+    sendFps.addEventListener('input', ()=>{
+      sendFpsLabel.textContent = sendFps.value;
+      if(captureTimer){
+        clearInterval(captureTimer);
+        captureTimer = setInterval(captureAndSend, 1000/parseInt(sendFps.value));
+      }
+    });
+    conf.addEventListener('input', ()=> confLabel.textContent = Number(conf.value).toFixed(2));
+
+    resetBtn.addEventListener('click', ()=> ctx.clearRect(0,0,overlay.width,overlay.height));
+
+    async function startCamera(){
+      // Prefer 640x480 or device default
+      stream = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480}}, audio:false});
+      cam.srcObject = stream;
+      await cam.play();
+      overlay.width = cam.videoWidth;
+      overlay.height = cam.videoHeight;
+      wh.textContent = `${overlay.width}×${overlay.height}`;
+      // ensure canvas element visually matches video size
+      syncOverlaySize();
+      window.addEventListener('resize', syncOverlaySize);
+    }
+
+    function syncOverlaySize(){
+      // match CSS size for proper overlay placement
+      overlay.style.width = cam.clientWidth + 'px';
+      overlay.style.height = cam.clientHeight + 'px';
+    }
+
+    function connectWS(){
+      try{
+        ws = new WebSocket(wsUrl.value);
+        ws.onopen = ()=>{ setConn(true); startBtn.disabled=true; stopBtn.disabled=false; };
+        ws.onclose = ()=>{ setConn(false); startBtn.disabled=false; stopBtn.disabled=true; };
+        ws.onerror = ()=>{ setConn(false); };
+        ws.onmessage = (ev)=>{
+          // Expect: {type:'detections', detections:[{id,label,score,box:[x,y,w,h]}], width, height}
+          try{
+            const msg = JSON.parse(ev.data);
+            if(msg.type === 'detections'){
+              drawDetections(msg);
+              // Server FPS estimate by message interval
+              const now = performance.now();
+              if(lastSrvMsgTs>0){
+                const inst = 1000/(now - lastSrvMsgTs);
+                smoothedSrvFps = smoothedSrvFps==null ? inst : (0.8*smoothedSrvFps + 0.2*inst);
+                srvFps.textContent = Math.round(smoothedSrvFps);
+              }
+              lastSrvMsgTs = now;
+              trkCount.textContent = msg.detections?.length ?? 0;
+            } else if(msg.type === 'error'){
+              console.error('Server error:', msg.message);
+            }
+          }catch(e){ console.error('Invalid server message', e); }
+        };
+      }catch(e){ console.error('WS connect error', e); }
+    }
+
+    function drawDetections(msg){
+      ctx.clearRect(0,0,overlay.width,overlay.height);
+      if(!msg || !msg.detections) return;
+      ctx.lineWidth = Math.max(2, Math.round(overlay.width/400));
+      ctx.font = `${12 + Math.round(overlay.width/400)}px Arial`;
+      for(const d of msg.detections){
+        const [x,y,w,h] = d.box;
+        // video is shown mirrored horizontally; server coords are non-mirrored -> mirror x
+        const mx = overlay.width - (x + w);
+        ctx.strokeStyle = '#06b6d4';
+        ctx.fillStyle = 'rgba(6,182,212,0.10)';
+        ctx.beginPath();
+        ctx.rect(mx, y, w, h);
+        ctx.fill();
+        ctx.stroke();
+        const text = `${d.label ?? 'obj'} [${d.id}] ${d.score? Math.round(d.score*100): ''}%`;
+        const textW = ctx.measureText(text).width + 8;
+        const th = parseInt(ctx.font,10) + 6;
+        ctx.fillStyle = '#06b6d4';
+        ctx.fillRect(mx, Math.max(0,y-th), textW, th);
+        ctx.fillStyle = '#022';
+        ctx.fillText(text, mx + 4, Math.max(12, y+4));
+      }
+    }
+
+    async function captureAndSend(){
+      if(!ws || ws.readyState !== WebSocket.OPEN) return;
+      // Capture current frame to offscreen canvas
+      const off = document.createElement('canvas');
+      off.width = cam.videoWidth; off.height = cam.videoHeight;
+      const octx = off.getContext('2d');
+      // Note: we do NOT mirror here; we send raw frame so server coords align with original orientation
+      octx.drawImage(cam, 0, 0, off.width, off.height);
+      const dataUrl = off.toDataURL('image/jpeg', 0.6); // compress
+      const payload = JSON.stringify({ image: dataUrl, conf: parseFloat(conf.value) });
+      try{ ws.send(payload); }catch(e){ console.error('WS send failed', e); }
+    }
+
+    startBtn.addEventListener('click', async ()=>{
+      await startCamera();
+      connectWS();
+      captureTimer = setInterval(captureAndSend, 1000/parseInt(sendFps.value));
+    });
+
+    stopBtn.addEventListener('click', ()=>{
+      if(captureTimer){ clearInterval(captureTimer); captureTimer=null; }
+      if(ws){ try{ ws.close(); }catch{} ws=null; }
+      if(stream){ stream.getTracks().forEach(t=>t.stop()); cam.srcObject=null; stream=null; }
+      ctx.clearRect(0,0,overlay.width,overlay.height);
+      setConn(false);
+      startBtn.disabled=false; stopBtn.disabled=true;
+    });
+  </script>
+</body>
+</html>
